@@ -1,0 +1,73 @@
+{
+  "name": "04 - Ticket Escalation Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 * * * *" }] }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule - Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "documentId": { "__rl": true, "value": "={{$env.GOOGLE_SHEET_ID}}", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Tickets", "mode": "name" },
+        "filtersUI": {
+          "values": [{ "lookupColumn": "Status", "lookupValue": "OPEN" }]
+        }
+      },
+      "id": "fetch-tickets",
+      "name": "Fetch Open Tickets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tickets = $input.all().map(i => i.json);\nconst now = new Date();\nconst escalated = [];\n\nconst SLA_HOURS = { HIGH: 1, MEDIUM: 4, LOW: 24 };\n\nfor (const t of tickets) {\n  const created = new Date(t.CreatedAt);\n  const hoursOpen = (now - created) / 1000 / 3600;\n  const sla = SLA_HOURS[t.Priority] || 24;\n  if (hoursOpen > sla) {\n    escalated.push({ ...t, hoursOpen: Math.round(hoursOpen), sla });\n  }\n}\n\nif (escalated.length === 0) return [];\n\nconst lines = escalated.map(t =>\n  `  - [${t.Priority}] #${t.ID} — ${t.Title} (${t.hoursOpen}h open, SLA: ${t.sla}h)`\n).join('\\n');\n\nconst now_str = now.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });\nconst message = `*[SLA BREACH ALERT]*\\n\\n*${escalated.length} ticket(s) past SLA:*\\n\\n${lines}\\n\\n*Checked at:* ${now_str}`;\n\nreturn [{ json: { message, count: escalated.length, tickets: escalated } }];"
+      },
+      "id": "check-sla",
+      "name": "Check SLA Breach",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.z-api.io/instances/{{$env.WHATSAPP_INSTANCE}}/token/{{$env.WHATSAPP_TOKEN}}/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "client-token", "value": "={{$env.WHATSAPP_CLIENT_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "phone", "value": "={{$env.MANAGER_PHONE}}" },
+            { "name": "message", "value": "={{$json.message}}" }
+          ]
+        }
+      },
+      "id": "escalate",
+      "name": "Escalate via WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Schedule - Every Hour": { "main": [[{ "node": "Fetch Open Tickets", "type": "main", "index": 0 }]] },
+    "Fetch Open Tickets": { "main": [[{ "node": "Check SLA Breach", "type": "main", "index": 0 }]] },
+    "Check SLA Breach": { "main": [[{ "node": "Escalate via WhatsApp", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "description": "Runs every hour. Checks open tickets in Google Sheets against SLA thresholds (HIGH=1h, MEDIUM=4h, LOW=24h) and sends a WhatsApp escalation alert for any breach."
+  }
+}

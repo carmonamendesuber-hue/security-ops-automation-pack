@@ -1,0 +1,78 @@
+{
+  "name": "02 - Daily Patrol Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 18 * * *" }] }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule - 6PM Daily",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "documentId": { "__rl": true, "value": "={{$env.GOOGLE_SHEET_ID}}", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Patrols", "mode": "name" },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Date",
+              "lookupValue": "={{new Date().toLocaleDateString('pt-BR')}}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-patrols",
+      "name": "Fetch Today Patrols",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const patrols = $input.all().map(i => i.json);\nconst today = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });\nconst total = patrols.length;\nconst completed = patrols.filter(p => p.Status === 'COMPLETED').length;\nconst issues = patrols.filter(p => p.Issue && p.Issue.trim() !== '');\n\nlet issueLines = issues.length > 0\n  ? issues.map(p => `  - [${p.Location}] ${p.Issue}`).join('\\n')\n  : '  None reported';\n\nconst report = [\n  `*DAILY PATROL REPORT — ${today}*`,\n  '',\n  `*Total patrols:* ${total}`,\n  `*Completed:* ${completed}`,\n  `*Pending/Issues:* ${total - completed}`,\n  '',\n  '*Occurrences:*',\n  issueLines,\n  '',\n  '_Report generated automatically by n8n_'\n].join('\\n');\n\nreturn [{ json: { report, total, completed, issues: issues.length, today } }];"
+      },
+      "id": "build-report",
+      "name": "Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.z-api.io/instances/{{$env.WHATSAPP_INSTANCE}}/token/{{$env.WHATSAPP_TOKEN}}/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "client-token", "value": "={{$env.WHATSAPP_CLIENT_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "phone", "value": "={{$env.MANAGER_PHONE}}" },
+            { "name": "message", "value": "={{$json.report}}" }
+          ]
+        }
+      },
+      "id": "send-report",
+      "name": "Send Report via WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Schedule - 6PM Daily": { "main": [[{ "node": "Fetch Today Patrols", "type": "main", "index": 0 }]] },
+    "Fetch Today Patrols": { "main": [[{ "node": "Build Report", "type": "main", "index": 0 }]] },
+    "Build Report": { "main": [[{ "node": "Send Report via WhatsApp", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "description": "Runs every day at 6PM. Reads patrol records from Google Sheets, compiles a summary with totals and occurrences, and sends it to the manager via WhatsApp."
+  }
+}

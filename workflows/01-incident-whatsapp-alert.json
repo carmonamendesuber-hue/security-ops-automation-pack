@@ -1,0 +1,101 @@
+{
+  "name": "01 - Incident WhatsApp Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "incident-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook - Incident Received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst now = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });\n\nreturn [{\n  json: {\n    type: body.type || 'INCIDENT',\n    location: body.location || 'Unknown',\n    description: body.description || 'No description provided',\n    severity: body.severity || 'MEDIUM',\n    reportedBy: body.reportedBy || 'System',\n    timestamp: now,\n    message: `*[SECURITY ALERT]*\\n\\n*Type:* ${body.type || 'INCIDENT'}\\n*Location:* ${body.location}\\n*Severity:* ${body.severity || 'MEDIUM'}\\n*Reported by:* ${body.reportedBy || 'System'}\\n*Time:* ${now}\\n\\n*Description:*\\n${body.description}`\n  }\n}];"
+      },
+      "id": "format-message",
+      "name": "Format Alert Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.z-api.io/instances/{{$env.WHATSAPP_INSTANCE}}/token/{{$env.WHATSAPP_TOKEN}}/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "client-token", "value": "={{$env.WHATSAPP_CLIENT_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "phone", "value": "={{$env.ALERT_PHONE}}" },
+            { "name": "message", "value": "={{$json.message}}" }
+          ]
+        }
+      },
+      "id": "send-whatsapp",
+      "name": "Send WhatsApp Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "={{$env.GOOGLE_SHEET_ID}}", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Incidents", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{$('Format Alert Message').item.json.timestamp}}",
+            "Type": "={{$('Format Alert Message').item.json.type}}",
+            "Location": "={{$('Format Alert Message').item.json.location}}",
+            "Severity": "={{$('Format Alert Message').item.json.severity}}",
+            "Reported By": "={{$('Format Alert Message').item.json.reportedBy}}",
+            "Description": "={{$('Format Alert Message').item.json.description}}"
+          }
+        }
+      },
+      "id": "log-sheet",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [680, 480]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"status\": \"alert_sent\", \"timestamp\": \"{{$('Format Alert Message').item.json.timestamp}}\" }"
+      },
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Incident Received": { "main": [[{ "node": "Format Alert Message", "type": "main", "index": 0 }]] },
+    "Format Alert Message": {
+      "main": [[
+        { "node": "Send WhatsApp Alert", "type": "main", "index": 0 },
+        { "node": "Log to Google Sheets", "type": "main", "index": 0 }
+      ]]
+    },
+    "Send WhatsApp Alert": { "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "description": "Receives an incident report via webhook and immediately sends a WhatsApp alert to the security manager. Also logs the incident to Google Sheets."
+  }
+}

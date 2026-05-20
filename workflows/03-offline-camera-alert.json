@@ -1,0 +1,70 @@
+{
+  "name": "03 - Offline Camera Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 15 }] }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule - Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "documentId": { "__rl": true, "value": "={{$env.GOOGLE_SHEET_ID}}", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "Cameras", "mode": "name" }
+      },
+      "id": "fetch-cameras",
+      "name": "Fetch Camera List",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cameras = $input.all().map(i => i.json);\nconst offlineCameras = [];\n\nfor (const cam of cameras) {\n  try {\n    const res = await fetch(cam.PingURL, { signal: AbortSignal.timeout(5000) });\n    if (!res.ok) offlineCameras.push(cam);\n  } catch {\n    offlineCameras.push(cam);\n  }\n}\n\nif (offlineCameras.length === 0) return [];\n\nconst now = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });\nconst list = offlineCameras.map(c => `  - ${c.Name} (${c.Location})`).join('\\n');\nconst message = `*[CAMERA ALERT]*\\n\\n*${offlineCameras.length} camera(s) OFFLINE*\\n\\n${list}\\n\\n*Detected at:* ${now}`;\n\nreturn [{ json: { message, count: offlineCameras.length, cameras: offlineCameras } }];"
+      },
+      "id": "check-cameras",
+      "name": "Check Camera Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.z-api.io/instances/{{$env.WHATSAPP_INSTANCE}}/token/{{$env.WHATSAPP_TOKEN}}/send-text",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "client-token", "value": "={{$env.WHATSAPP_CLIENT_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "phone", "value": "={{$env.ALERT_PHONE}}" },
+            { "name": "message", "value": "={{$json.message}}" }
+          ]
+        }
+      },
+      "id": "send-alert",
+      "name": "Send Offline Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Schedule - Every 15 Minutes": { "main": [[{ "node": "Fetch Camera List", "type": "main", "index": 0 }]] },
+    "Fetch Camera List": { "main": [[{ "node": "Check Camera Status", "type": "main", "index": 0 }]] },
+    "Check Camera Status": { "main": [[{ "node": "Send Offline Alert", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "description": "Runs every 15 minutes. Reads camera list from Google Sheets (with ping URLs), checks each one, and sends a WhatsApp alert listing any offline cameras."
+  }
+}
