@@ -43,7 +43,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://api.z-api.io/instances/{{$env.WHATSAPP_INSTANCE}}/token/{{$env.WHATSAPP_TOKEN}}/send-text",
+        "url": "=https://api.z-api.io/instances/{{$env.WHATSAPP_INSTANCE}}/token/{{$env.WHATSAPP_TOKEN}}/send-text",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
